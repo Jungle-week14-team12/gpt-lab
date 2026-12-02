@@ -117,7 +117,7 @@ class BPETokenizer:
         encode는 merges를 학습 순서대로 다시 적용하며, k번째 merge의 ID를 260 + k로 계산합니다.
         따라서 merges의 순서와 새 ID 규칙이 어긋나면 encode 결과가 달라집니다.
         """
-        self._init_special_tokens()
+        self._init_special_tokens() #같은 객체로 train을 여러번 부를 때를 대비해 초기화한다. 
         new_id = len(self.id_to_token)
         ids = [b + BYTE_OFFSET for b in corpus.encode("utf-8")]
 
