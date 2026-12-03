@@ -40,4 +40,23 @@ def scaled_dot_product_attention(queries, keys, values, mask=None, dropout=None)
     - softmax 축이 마지막 축이 아님             -> 행 합이 1이 아님
     - mask의 True/False를 반대로 사용           -> 미래 weight 테스트 실패
     """
-    raise NotImplementedError("scaled_dot_product_attention을 구현하세요.")
+
+    # 원래 들어오는 게 6 x 4 x 3 행렬이고 output 행렬이 dim 2로 나오길 바란다고 생각해보자 그럼 가중치 행렬은 3x2일 거고 가중치가 곱해진 query행렬은 6x4x2이다.
+    # Q, K, V = (B, T, D)
+    # attn_scores = (B, T, D) @ (B, D, T) -> (B, T, T)
+    attn_scores = queries @ keys.transpose(-2, -1)
+
+    if mask is not None:
+        attn_scores = attn_scores.masked_fill(mask.bool(), -torch.inf)
+
+    attn_weights = torch.softmax(attn_scores / keys.shape[-1] ** 0.5, dim = -1) #key의 head_dim 차원의 제곱근으로 나눠야함
+
+    result_weights = attn_weights
+
+    if dropout is not None:
+        result_weights = dropout(attn_weights)
+
+    context_vec = result_weights @ values
+
+    return context_vec, attn_weights
+        
