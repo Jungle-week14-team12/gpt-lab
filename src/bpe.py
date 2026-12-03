@@ -11,6 +11,7 @@ train은 이 두 함수로 "가장 자주 붙어 나오는 pair를 새 token으�
 """
 import json
 from pathlib import Path
+from collections import Counter
 
 PAD_TOKEN, UNK_TOKEN, BOS_TOKEN, EOS_TOKEN = "<pad>", "<unk>", "<bos>", "<eos>"
 SPECIAL_TOKENS = [PAD_TOKEN, UNK_TOKEN, BOS_TOKEN, EOS_TOKEN]
@@ -29,11 +30,8 @@ def get_pair_counts(ids: list[int]) -> dict[tuple[int, int], int]:
 
     힌트: zip(ids, ids[1:])를 쓰면 인접 쌍을 순회할 수 있습니다.
     """
-    counts={}
-    for pair in zip(ids, ids[1:]):
-        counts[pair] = counts.get(pair,0) + 1
-        
-    return counts
+
+    return dict(Counter(zip(ids, ids[1:]))) # 빠른 연산을 위해 c로 만들어진 Counter 사용 
 
 
 def merge_pair(ids: list[int], pair: tuple[int, int], new_id: int) -> list[int]:
@@ -107,8 +105,10 @@ class BPETokenizer:
         encode는 merges를 학습 순서대로 다시 적용하며, k번째 merge의 ID를 260 + k로 계산합니다.
         따라서 merges의 순서와 새 ID 규칙이 어긋나면 encode 결과가 달라집니다.
         """
-        self._init_special_tokens()
+        self._init_special_tokens() #같은 객체로 train을 여러번 부를 때를 대비해 초기화한다. 
+        new_id = len(self.id_to_token)
         ids = [b + BYTE_OFFSET for b in corpus.encode("utf-8")]
+
         while len(self.id_to_token) < self.vocab_size:
             counts = get_pair_counts(ids)
             if not counts:
