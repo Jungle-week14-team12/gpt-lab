@@ -58,5 +58,4 @@ def scaled_dot_product_attention(queries, keys, values, mask=None, dropout=None)
 
     context_vec = result_weights @ values
 
-    return context_vec, attn_weights
-        
+    return context_vec, attn_weights  
