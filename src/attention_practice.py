@@ -49,7 +49,7 @@ def scaled_dot_product_attention(queries, keys, values, mask=None, dropout=None)
     if mask is not None:
         attn_scores = attn_scores.masked_fill(mask.bool(), -torch.inf)
 
-    attn_weights = torch.softmax(attn_scores / keys.shape[-1] ** 0.5, dim = -1) #key의 head_dim 차원의 제곱근으로 나눠야함
+    attn_weights = torch.softmax(attn_scores / keys.shape[-1] ** 0.5, dim = -1) #softmax 전에 key의 head_dim 차원의 제곱근으로 나눠야함
 
     result_weights = attn_weights
 
