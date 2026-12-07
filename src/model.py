@@ -37,12 +37,19 @@ class LayerNorm(nn.Module):
         - 분산은 unbiased=False (편향 분산)를 씁니다. nn.LayerNorm과 수치를 맞추기 위함입니다. -> n으로 나누겠다는 말 
         - `return x`로 두면 shape 테스트는 통과하지만 평균/표준편차 테스트에서 잡힙니다.
         """
+<<<<<<< HEAD
 
         mean = x.mean(dim=-1, keepdim=True)
         var = x.var(dim=-1, keepdim=True, unbiased=False)
         out = self.scale * (x - mean) / torch.sqrt(var + self.eps) + self.shift
 
         return out
+=======
+        mean = x.mean(dim=-1, keepdim=True)
+        var = x.var(dim=-1, keepdim=True, unbiased=False)
+        norm_x= (x - mean) / torch.sqrt(var + self.eps) 
+        return self.scale * norm_x + self.shift
+>>>>>>> 8e0889950fe50fdb776f57345bbb2cad3adeaf68
 
 class GELU(nn.Module):
     """[제공] 교재 4.3의 tanh 근사 GELU. ReLU와 달리 음수 입력에도 작은 기울기가 남습니다."""
@@ -61,6 +68,7 @@ class FeedForward(nn.Module):
         #
         # 각 token 벡터를 독립적으로 4배 크기로 확장하고, 비선형 변환한 뒤, 원래 크기로 줄입니다.
         # 활성화 함수를 빼면 두 Linear가 하나의 선형 변환이 되어 비선형성 테스트에서 잡힙니다.
+<<<<<<< HEAD
         
         self.layers = nn.Sequential(
             nn.Linear(cfg["emb_dim"], 4 * cfg["emb_dim"]),
@@ -68,6 +76,13 @@ class FeedForward(nn.Module):
             nn.Linear(4 * cfg["emb_dim"], cfg["emb_dim"])
         )
 
+=======
+        self.layers = nn.Sequential(
+            nn.Linear(cfg["emb_dim"], 4 * cfg["emb_dim"]),
+            GELU(),
+            nn.Linear(4 * cfg["emb_dim"], cfg["emb_dim"]),
+        )
+>>>>>>> 8e0889950fe50fdb776f57345bbb2cad3adeaf68
 
     def forward(self, x):
         return self.layers(x)
@@ -95,6 +110,7 @@ class TransformerBlock(nn.Module):
         각 경로에 들어가기 직전의 x를 shortcut으로 보관했다가 마지막에 더합니다.
         shortcut을 빼도 shape 테스트는 통과하지만 residual 테스트에서 잡힙니다.
         """
+<<<<<<< HEAD
         temp_x = x
         x = self.norm1(x) #여기서 x에 재할당이 돼서 temp_x = x 로 해도 괜찮다
         x = self.att(x)
@@ -109,6 +125,20 @@ class TransformerBlock(nn.Module):
 
         return x
 
+=======
+        shortcut= x
+        x = self.norm1(x)
+        x = self.att(x)
+        x = self.drop_shortcut(x)
+        x = x + shortcut
+        
+        shortcut = x
+        x = self.norm2(x)
+        x = self.ff(x)
+        x = self.drop_shortcut(x)
+        x = x + shortcut
+        return x
+>>>>>>> 8e0889950fe50fdb776f57345bbb2cad3adeaf68
 
 
 class GPTModel(nn.Module):
