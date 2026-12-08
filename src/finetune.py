@@ -97,15 +97,16 @@ def prepare_for_classification(model, num_classes=2):
 
     out_head를 교체하면 이 model로는 더 이상 다음 token을 생성할 수 없습니다.
     """
-
+    
     for param in model.parameters():
         param.requires_grad = False
-
-    emb_dim = model.out_head.in_features #model.out_head.weight.shape[1] 과 같이 구할 수도 있다 (out, in)으로 shape이 저장 되어 있음 
-    model.out_head = nn.Linear(in_features=emb_dim, out_features=num_classes)
+    
+    
+    model.out_head = torch.nn.Linear(in_features=model.out_head.in_features, out_features=num_classes)
 
     for param in model.trf_blocks[-1].parameters():
         param.requires_grad = True
+    
     for param in model.final_norm.parameters():
         param.requires_grad = True
 
@@ -120,7 +121,7 @@ def last_token_logits(model, input_batch, pad_token_id=0):
         2) 샘플마다 padding이 아닌 마지막 유효 위치        last    (B,)
            padding은 문장 오른쪽에 붙어 있습니다.
            모든 token이 pad인 샘플은 위치 0을 사용합니다.
-        3) 샘플마다 last 위치의 logits만 선택             (B, num_classes)  `
+        3) 샘플마다 last 위치의 logits만 선택             (B, num_classes)
 
     왜 "마지막" 위치인가:
         GPT는 causal이라 위치 i는 0..i만 봅니다.
@@ -130,29 +131,8 @@ def last_token_logits(model, input_batch, pad_token_id=0):
         뒤쪽이 <pad>로 채워져 있으면 padding 자리를 읽게 됩니다.
         같은 문장인데 padding 길이만 달라도 결과가 바뀝니다. 테스트가 이걸 잡습니다.
     """
-    # batch_num = input_batch.shape[0]
-    # token_num = input_batch.shape[1]
-    # logits = model(input_batch)
-    # result = []
+    raise NotImplementedError("last_token_logits를 구현하세요.")
 
-    # for i in range(batch_num):
-    #     flag = True
-    #     for j in range(token_num-1, 0, -1):
-    #         if input_batch[i, j] != pad_token_id:
-    #             flag = False
-    #             result.append(logits[i, j])
-    #             break
-    #     if flag:
-    #         result.append(logits[i, 0])
-
-    # return torch.stack(result) 
-
-    logits = model(input_batch)
-    last = input_batch != pad_token_id
-    last = last.sum(dim=-1) -1
-    last = last.clamp(min=0)
-
-    return logits[torch.arange(0,input_batch.shape[0], device=input_batch.device), last]
 
 def calc_accuracy_loader(data_loader, model, device, num_batches=None, pad_token_id=0):
     model.eval()
