@@ -118,10 +118,10 @@ def last_token_logits(model, input_batch, pad_token_id=0):
 
             단계                                          기대 shape
         1) model 출력                                    logits  (B, T, num_classes)
-        2) 샘플마다 padding이 아닌 마지막 유효 위치        last    (B,)
+        2) 샘플마다 padding이 아닌 마지막 유효 위치          last    (B,)
            padding은 문장 오른쪽에 붙어 있습니다.
            모든 token이 pad인 샘플은 위치 0을 사용합니다.
-        3) 샘플마다 last 위치의 logits만 선택             (B, num_classes)
+        3) 샘플마다 last 위치의 logits만 선택               (B, num_classes)
 
     왜 "마지막" 위치인가:
         GPT는 causal이라 위치 i는 0..i만 봅니다.
@@ -131,8 +131,14 @@ def last_token_logits(model, input_batch, pad_token_id=0):
         뒤쪽이 <pad>로 채워져 있으면 padding 자리를 읽게 됩니다.
         같은 문장인데 padding 길이만 달라도 결과가 바뀝니다. 테스트가 이걸 잡습니다.
     """
-    raise NotImplementedError("last_token_logits를 구현하세요.")
-
+    logits = model(input_batch)
+    count = (input_batch != pad_token_id).sum(dim=1)
+    last = count - 1
+    last = torch.clamp(last, min = 0)
+    
+    B = logits.shape[0]
+    rows = torch.arange(B, device = logits.device)
+    return logits[rows,last]
 
 def calc_accuracy_loader(data_loader, model, device, num_batches=None, pad_token_id=0):
     model.eval()
