@@ -40,7 +40,11 @@ def calc_loss_batch(input_batch, target_batch, model, device):
              vocab_size=200이면 ln(200) ≈ 5.3. 크게 다르면 펼치는 순서를 의심하세요.
     """
     input_batch, target_batch = input_batch.to(device), target_batch.to(device)
-    raise NotImplementedError("calc_loss_batch를 구현하세요.")
+
+    logits = model(input_batch)
+    logits_flatten = logits.flatten(0,1)
+    target_flatten = target_batch.flatten()
+    return torch.nn.functional.cross_entropy(logits_flatten, target_flatten)
 
 
 def calc_loss_loader(data_loader, model, device, num_batches=None):
@@ -114,7 +118,7 @@ def train_model_simple(model, train_loader, val_loader, optimizer, device, num_e
                       f"Train loss {train_loss:.3f}, Val loss {val_loss:.3f}")
 
         generate_and_print_sample(model, tokenizer, device, start_context)
-        if ckpt_path:
+        if ckpt_path: #저장경로 - 함수의 인자값으로 받았었음 
             save_checkpoint(model, optimizer, ckpt_path)
 
     return train_losses, val_losses, track_tokens_seen
