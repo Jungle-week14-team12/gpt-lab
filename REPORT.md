@@ -61,10 +61,63 @@ text
 판단한 지점과 틀리기 쉬운 부분을 씁니다.
 
 ### 2.1 BPE (`get_pair_counts`, `merge_pair`, `train`)
+
+- `get_pair_counts`: `zip(ids, ids[1:])`로 인접 쌍을 만들고 `Counter`로 센다. Basic vocabulary(약 138만 자) 학습에서 이 함수가 수천 번 불리므로 빠르게 코드가 돌아야한다고 판단해 C로 구현된 `Counter`를 썼다.
+- `merge_pair`: 왼쪽부터 훑다가 매칭되면 **두 칸 건너뛴다.** 그래서 `[5,5,5]` + `(5,5)` → `[99, 5]`이고 겹쳐서 `[99, 99]`가 되지 않는다. 입력 리스트는 수정하지 않고 새 리스트를 반환한다.
+- `train`:
+    - 같은 객체로 여러 번 학습해도 결과가 같도록 `_init_special_tokens()`로 초기화한다.
+    - 빈도가 같으면 ID가 작은 pair를 고르도록 `key=(count, -p[0], -p[1])`을 쓴다. 이 규칙이 다르면 제공된 vocabulary와 merge 순서가 달라진다.
+    - 새 ID는 `len(id_to_token)`(260부터)이다. encode가 k번째 merge를 `260 + k`로 계산하므로 이 순서가 어긋나면 encode 결과가 틀어진다.
+- 관찰: byte-level이라 merge token 중 **불완전한 UTF-8 조각**이 있다.
+    - 예: `262 = b'\xec\x9d'`('이'의 앞 2 byte). decode가 `errors="replace"`라서 이런 조각이 완성되지 못하면 U+FFFD(`�`)로 보인다.
+
 ### 2.2 Dataset (`GPTDatasetV1`)·Embedding
+
+- `range(0, N - max_length, stride)`: 마지막 window에서도 target(`i+1 : i+1+max_length`)이 끝까지 차도록 범위를 `N - max_length`까지만 잡았다.
+- 노트북에서는 `stride = max_length`로 겹치지 않게 잘라서 같은 token이 여러 sample에 반복되지 않게 했다.
+- 관찰: window 경계에서 한글 byte가 잘리면 decode 결과 양 끝에 `�`가 생긴다. 예: input `'최고의영화네요 자�'`, target `'��고의영화네요 자야'`.
+- position 인덱스는 `torch.arange(T, device=in_idx.device)`로 입력과 같은 device에 만드는 게 포인트다
+
 ### 2.3 Attention (single-head, causal multi-head)
+
+- **scaling.** D=64에서 `√D`로 나누지 않으면 softmax가 한 위치에 몰렸다(unscaled `[0, 0, 0.873, 0, 0.127]` vs scaled `[0.129, 0.102, 0.365, 0.117, 0.287]`). 차원이 커지면 내적의 분산도 커지기 때문이다.
+- **head 분리.** `(B, T, d_out)` → `view(B, T, H, D)` → `transpose(1, 2)` → `(B, H, T, D)`. 곧바로 `view(B, H, T, D)`를 하면 shape는 맞지만 token과 head가 섞인다.
+- **head를 나누는 이유 (W_v split).**
+    - head를 여러 개 두는 이유: head마다 attention weight(softmax)를 따로 가지므로, token 사이의 관계를 여러 방식으로 동시에 볼 수 있다.
+    - 문제: value 변환은 입력도 E, 출력도 E라서 head마다 따로 두면 E×E 행렬이 head 수만큼 필요하다. Light 기준 head 하나에 128×128 = 16,384개, head 4개면 value에만 65,536개다.
+    - 해결: head마다 E×E 하나를 **E×d(W_v, 줄이기)와 d×E(W_o, 다시 늘리기) 두 개로 쪼갠다**(E → d → E, d = E/H = 32). head 하나에 128×32 + 32×128 = 8,192개로 줄어든다.
+    - 대가: head 하나는 d차원 통로를 지나므로 d개 방향만 전달할 수 있다(low-rank). 대신 head H개가 서로 다른 d개 방향을 맡으므로, 합치면 H × d = E로 전체 차원을 다시 쓸 수 있다.
+    - 결과: attention 한 층의 parameter 수가 head 1개(크기 E)일 때와 같다. Light 기준 `W_value` 128×128 = 16,384 = 4 head × (128×32).
+    - 우리 코드에서는 head별 행렬을 따로 만들지 않는다. `W_value`(E×E)로 **한 번에 곱한 뒤 `view(B, T, H, D)`로 결과를 나눈다.** `W_value`를 열 d개씩 자른 것이 각 head의 W_v이고, `out_proj`를 행 d개씩 자른 것이 각 head의 W_o다. 행렬곱은 열끼리 독립이라, 가중치를 먼저 나눠 곱하든 한 번에 곱한 뒤 결과를 나누든 값이 같다.
+    - **그래서 마지막에 `out_proj`가 필요하다.** head마다 d차원 결과가 나오므로, 단순히 이어 붙이면(concat) head 결과들이 **옆에 나란히 놓이기만 하고 서로 섞이지 않는다.** `out_proj`(E×E)는 행 d개씩이 각 head의 W_o라서, 곱하면 각 head 결과를 E차원으로 되돌린 뒤 **전부 더한 것**과 같다.
+- **mask.** buffer `mask`를 `bool()`로 바꾸고 `[:T, :T]`만 잘라 쓴다. 자르지 않으면 context_length보다 짧은 입력에서 shape이 맞지 않는다.
+- **head 결합.** `transpose(1, 2)` 뒤에는 memory가 연속적이지 않아서 `view`가 RuntimeError를 낸다. 그래서 `contiguous().view(B, T, d_out)`로 합친다.
+- **검증:** mask를 적용하면 상삼각이 0이고 각 행의 합이 1이다. 미래 token을 바꿔도 과거 출력이 같다(`allclose` True). `test_attention_practice.py` 10 passed, `test_attention.py` 12 passed.
+
 ### 2.4 Block·GPT (LayerNorm, FeedForward, TransformerBlock, GPTModel, `calc_loss_batch`, generation)
+
+- **LayerNorm.** batch가 아니라 **마지막 차원**(`dim=-1, keepdim=True`)을 정규화한다. 분산은 `unbiased=False`(n으로 나눔)를 써서 `nn.LayerNorm`과 수치를 맞췄다. 학습 가능한 scale(1로 시작)과 shift(0으로 시작)가 있어 parameter가 2C개다. 검증: 출력 평균 0, 표준편차 1, `nn.LayerNorm`과 일치.
+- **FeedForward.** `C → 4C → GELU → C`. 각 token을 독립적으로 변환한다. 검증: 위치 0만 바꾸면 FFN의 위치 1~3 출력은 같지만 MHA 출력은 달라진다.
+- **TransformerBlock (사전 층 정규화(Pre-LN) + shortcut).**
+    - 구조: `x = x + drop(att(norm1(x)))`, 그다음 `x = x + drop(ff(norm2(x)))`. LayerNorm은 attention·FFN **안쪽(앞)**에만 두고, shortcut 경로는 정규화하지 않는다.
+    - shortcut이 하는 일: block이 입력을 통째로 바꾸지 않고 **수정분 f(x)만 더한다.** 그래서 앞 단계 정보(token, 위치)가 block을 지나도 유지된다. 미분하면 `1 + f'(x)`라서, f'이 작아도 gradient가 최소 1만큼 앞쪽으로 전달된다. block을 여러 개 쌓아도 앞쪽 층까지 학습 신호가 닿는 이유다.
+    - 구현에서 판단한 점: shortcut은 **각 경로에 들어가기 직전의 x**로 따로 저장한다. attention 경로가 끝난 뒤 `shortcut = x`로 다시 저장하고 FFN 경로를 지난다. 처음 입력 하나만 저장해 두 번 더하면, FFN 경로가 attention 결과가 아닌 원래 입력에 더해져서 틀린다.
+    - `drop_shortcut`(dropout)은 f(x) 쪽에만 적용하고 더한다.
+    - shape이 `(B, T, C)` 그대로 유지되는 이유도 shortcut 때문이다. `x + f(x)`를 하려면 f(x)가 x와 같은 shape이어야 해서, attention의 `out_proj`와 FFN의 마지막 Linear가 C로 돌아간다.
+    - 검증: shape 동일 True, 값 동일 False(입력을 그대로 내보내지 않음). attention과 FFN 양쪽으로 gradient가 흐르는 것을 확인했다(`W_query` grad norm 1.35, `ff.layers.0` 5.71).
+- **GPTModel.forward.** token embedding + position embedding → drop_emb → blocks → final_norm → out_head. logits에는 softmax를 적용하지 않는다.
+- **`calc_loss_batch`.** `(B, T, V)` → `flatten(0, 1)` → `(B·T, V)`, target `(B, T)` → `(B·T,)`. cross entropy가 (N, 클래스 수) 형태를 기대하기 때문이다. softmax 없이 logits를 그대로 넘긴다.
+- **`generate_text_simple`.** 뒤쪽 `context_size`개만 잘라 넣어 position embedding 범위를 넘지 않게 했다. `argmax(..., keepdim=True)`로 `(B, 1)` 모양을 유지해서 `cat`한다. 길이 4 → 44.
+- **생성 전 `model.eval()`.** `src/train.py`의 학습 루프는 끝날 때 모델을 train 모드로 남기고(`train_model_simple`, `generate_and_print_sample`이 `model.train()` 호출), `generate()`는 `torch.no_grad()`만 쓰고 모드를 바꾸지 않는다. 그래서 학습 직후 노트북에서 생성하면 dropout(0.1)이 켜진 채로 동작해, greedy인데도 실행할 때마다 결과가 달라졌다. `src` 코드는 그대로 두고, 노트북에서 생성하는 셀(4장 요약 셀, 선택 심화 셀)의 생성 직전에 `light_model.eval()`을 추가했다.
+
 ### 2.5 분류 (`prepare_for_classification`, `last_token_logits`)
+
+- **`prepare_for_classification`.** ① 전체 parameter를 동결하고 ② out_head를 `in_features → 2` Linear로 교체한 뒤 ③ 마지막 block과 final_norm을 다시 학습 가능하게 한다.
+    - **순서가 중요하다.** 새로 만든 Linear는 `requires_grad=True`이므로 동결을 먼저 해야 새 head가 학습된다. 교체한 뒤에 동결하면 새 head까지 얼어서 학습 parameter가 50,050 → 49,920(head 130개 빠짐)이 된다.
+- **`last_token_logits`.**
+    - `(input != pad).sum(-1) - 1`로 샘플마다 마지막 유효 위치를 구한다. padding이 오른쪽에만 붙는다는 전제를 쓴다.
+    - 전부 pad인 샘플은 −1이 되므로 `clamp(min=0)`으로 위치 0을 쓴다.
+    - `logits[torch.arange(B), last]`(advanced indexing)로 샘플마다 다른 위치를 한 번에 골라 `(B, 2)`를 만든다.
 
 ---
 
