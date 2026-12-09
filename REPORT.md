@@ -29,6 +29,31 @@ text
 
 설명:
 
+1. **text → token**
+   - `<pad>`, `<unk>`, `<bos>`, `<eos>`를 ID 0~3으로 쓰고 byte 0~255를 기본 token으로 둔다(byte 값 + 4 = ID 4~259). 학습 text를 byte 열로 바꾼 뒤, 가장 자주 붙어 나오는 pair를 새 token(ID 260부터)으로 합치는 일을 vocab_size가 될 때까지 반복해 사전을 만든다.
+   - text를 넣으면 문장을 UTF-8 bytes로 바꾸고, 학습한 merge를 순서대로 적용해 BPE token ID로 만든다. byte에서 시작하므로 처음 보는 글자도 항상 표현할 수 있다.
+2. **Dataset**
+   - token 열을 `max_length` 길이로 자르고, target은 input을 한 칸 민 것이다(`input[1:] == target[:-1]` 확인).
+   - 위치 t의 정답은 t+1번째 token이고, 한 sample에서 T개의 다음 token 예측을 동시에 학습한다.
+3. **Embedding**
+   - token embedding `(B, T, C)`에 position embedding `(T, C)`를 broadcasting으로 더한다.
+   - position embedding은 문장 안에서의 위치 정보로, 없으면 attention은 순서를 구분하지 못한다. position embedding을 더함으로써 같은 token이라도 위치가 다르면 벡터가 달라진다.
+4. **Causal multi-head attention**
+   - attention: 입력에 Wq, Wk, Wv를 곱해 query, key, value를 만든다. query와 key의 내적으로 위치 사이의 관련도 점수를 구하고, softmax로 weight를 만든 뒤 value를 가중합해서 정보를 섞는다.
+   - causal mask: 대각선보다 위쪽(미래 위치)을 마스킹하여 훈련할 때 자신의 정답을 미리 보지 못하게 한다(미래 정보 누출 방지). 미래 token을 바꿔도 과거 출력은 같게 나온다.
+   - multi-head: `(B, T, C)`에서 C차원을 H개 head(각 C/H차원)로 나눠 head마다 다른 관계를 본다.
+5. **TransformerBlock × N**
+   - attention과 FeedForward를 사전 층 정규화(Pre-LN) + shortcut 구조로 쌓는다.
+   - shortcut: 각 경로의 출력을 입력에 더한다(`x + f(x)`). block이 입력을 갈아엎지 않고 수정분만 더하므로 앞 단계 정보가 유지되고, 미분값이 `1 + f'(x)`라 block을 쌓아도 gradient가 앞쪽까지 전달된다.
+   - shape은 `(B, T, C)` 그대로지만 각 위치의 벡터에 문맥 정보가 쌓인다.
+6. **final_norm → out_head**
+   - 마지막 LayerNorm 뒤 Linear(C → V)로 위치마다 다음 token 후보 V개(vocabulary 크기: Smoke 300 / Light 1000 / Basic 3000)의 점수(logits)를 낸다.
+7. **사전 학습과 생성**
+   - `(B·T, V)` logits와 `(B·T,)` target으로 cross entropy를 계산한다. 학습 전에는 분포가 거의 균등이라 loss ≈ ln V다(Smoke 5.861 vs ln 300 = 5.704).
+   - 생성은 마지막 위치의 logits만 꺼내 다음 token을 고르고(greedy, temperature, top-k 방식 활용) 이어 붙이기를 반복한다.
+8. **분류**
+   - out_head를 C → 2 Linear로 바꾸고, 문장 전체를 본 유일한 위치인 마지막 non-pad 위치의 logits `(B, 2)`로 긍정/부정을 판단한다. causal이라 앞 위치는 뒤 문장을 못 보고, `[:, -1, :]`는 오른쪽 padding 자리를 읽기 때문이다.
+
 ---
 
 ## 2. 핵심 구현
