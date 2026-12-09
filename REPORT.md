@@ -123,15 +123,98 @@ text
 
 ## 3. 검증 결과
 
-- 전체 테스트 결과 (`python tools/selfcheck.py --all`):
-  - pytest(노트북 셀 기준): bpe 17, dataset 6, attention_practice 10, attention 12, model+train 28, finetune 11 → **84 passed, 실패 0**
-  - selfcheck: 노트북 helper의 `subprocess.run(..., text=True)`가 출력을 cp949로 읽다가 `UnicodeDecodeError`가 나서 노트북에서는 확인하지 못함 → 터미널에서 `PYTHONUTF8=1`로 실행: ____
-- 초기 loss와 `ln(vocab_size)` 비교: **5.861 vs 5.704** (Smoke, 무작위 입력·target)
+- 전체 테스트 결과 (`python tools/selfcheck.py --all`): **84 passed** (49.11s)
+  - Day별 pytest: bpe 17, dataset 6, attention_practice 10, attention 12, model+train 28, finetune 11
+  - 노트북의 `selfcheck()` 셀은 subprocess 출력을 Windows 기본 인코딩(cp949)으로 읽다가 `UnicodeDecodeError`가 나서, VS Code 터미널에서 직접 실행했다(5절).
+  - shape trace(Smoke, batch 2, seq_len 8): `(2, 8)` → tok_emb `(2, 8, 64)` → block 2개 `(2, 8, 64)` → logits `(2, 8, 300)`, parameter 140,160
+
+- 초기 loss와 `ln(vocab_size)` 비교: **5.861 vs 5.704** (Smoke, 학습 전 모델, 무작위 입력·target)
+  - 학습 전에는 V개 후보에 거의 같은 확률을 주므로 정답 확률 ≈ 1/V, loss ≈ −log(1/V) = ln V가 기대값이다.
   - 학습 step 0 기준: Smoke 5.750 vs 5.704 / Light 7.058 vs 6.908 / Basic 8.156 vs 8.006
-  - 세 규모 모두 ln(V)보다 0.05~0.15 높다. 초기 출력이 거의 균등 분포라는 뜻이다.
+  - 세 규모 모두 ln V보다 0.05~0.16 높다. 초기 가중치가 무작위라 확률이 완전히 균등하지 않아서 평균 loss가 ln V보다 조금 크게 나온다.
+  
 - causal mask 확인 (mask 적용 전·후 attention matrix, 미래 token 변경 실험):
-  - `MultiHeadAttention(d=8, H=2)`, T=5: `causal_mask=True`에서는 상삼각이 모두 0이고 각 행의 합이 1이다. `False`에서는 미래 위치에도 0.13~0.35의 weight가 있다. 마지막 행(위치 4)은 원래 모든 위치를 보므로 두 경우가 같다.
-  - 미래 token 변경: T=8에서 위치 5~7만 바꿔도 위치 0~4 출력이 같다(`allclose` True, atol 1e-5).
+  - 확인하려는 것: 위치 t가 0..t만 보고, 미래 위치의 정보가 출력에 영향을 주지 않는가.
+
+  **① mask 전·후 attention weight 비교** (attention 1개, 무작위 가중치)
+
+  ```python
+  mha = MultiHeadAttention(d_in=8, d_out=8, context_length=16, dropout=0.0, num_heads=2)
+  mha.eval()
+  xx = torch.randn(1, 5, 8)
+  _, w_on  = mha(xx, causal_mask=True,  return_attention_weights=True)
+  _, w_off = mha(xx, causal_mask=False, return_attention_weights=True)
+  print(w_on[0, 0].round(decimals=3)); print(w_off[0, 0].round(decimals=3))
+  ```
+
+  ```text
+  weight shape (B, H, T, T): (1, 2, 5, 5)
+
+  causal_mask=True  (head 0)
+  [[1.0000, 0.0000, 0.0000, 0.0000, 0.0000],
+   [0.4320, 0.5680, 0.0000, 0.0000, 0.0000],
+   [0.4480, 0.2830, 0.2690, 0.0000, 0.0000],
+   [0.2280, 0.2320, 0.2770, 0.2630, 0.0000],
+   [0.1510, 0.2340, 0.2700, 0.2310, 0.1140]]
+
+  causal_mask=False (head 0)
+  [[0.1950, 0.2490, 0.1890, 0.2140, 0.1550],
+   [0.1740, 0.2280, 0.2240, 0.2110, 0.1640],
+   [0.2180, 0.1380, 0.1310, 0.1610, 0.3520],
+   [0.1810, 0.1840, 0.2200, 0.2080, 0.2060],
+   [0.1510, 0.2340, 0.2700, 0.2310, 0.1140]]
+  ```
+
+  - mask ON은 상삼각(미래 위치)이 모두 0이고 각 행의 합이 1이다. mask OFF는 미래 위치에도 0.13~0.35의 weight가 있다.
+  - 마지막 행(위치 4)은 볼 미래가 없어서 두 경우가 같다. mask가 미래만 가린다는 확인이다.
+
+  **② 미래 입력을 바꿨을 때 과거 출력 비교** (같은 attention)
+
+  ```python
+  x1 = torch.randn(1, 8, 8)
+  x2 = x1.clone(); x2[0, 5:] = torch.randn(3, 8)          # 위치 5~7만 변경
+  print('과거(0~4) 출력이 동일한가:', torch.allclose(mha(x1)[0, :5], mha(x2)[0, :5], atol=1e-5))
+  ```
+
+  ```text
+  과거(0~4) 출력이 동일한가: True
+  ```
+
+  - ①은 weight만 본 것이고, ②는 attention 출력에도 미래 정보가 새지 않는다는 확인이다.
+
+  **③ 학습된 Light 모델 전체로 확인** (`eval()`, embedding → block → out_head)
+
+  `'\n내인생 최고의 영화'`(T=6)에서 뒤 2개 token만 무작위 token으로 바꾸고, 바꾸기 전·후의 logits `(1, 6, 1000)`을 위치별로 비교했다.
+
+  ```python
+  torch.manual_seed(0)
+  light_model.eval()
+  ids1 = text_to_token_ids('\n내인생 최고의 영화', light_tok).to(DEVICE)   # (1, 6)
+  T, K = ids1.shape[1], 2                                                  # 뒤 K개 = 미래
+  ids2 = ids1.clone()
+  ids2[0, -K:] = torch.randint(4, LIGHT_CONFIG['vocab_size'], (K,))
+  with torch.no_grad():
+      out1, out2 = light_model(ids1), light_model(ids2)                    # 각 (1, T, V)
+  # 위치 t마다 입력, logits 앞 4개, 최대 차이 |out1 - out2|, argmax 예측 token을 출력
+  ```
+
+  ```text
+    위치 |   입력 전→후 |             logits 전 (앞 4개) |             logits 후 (앞 4개) |  최대 차이 | 다음 token 예측 전→후
+  0 과거 |   14 →   14 | [-1.371, -1.122, -1.002, -1.164] | [-1.371, -1.122, -1.002, -1.164] |  0.00e+00 | '정말' → '정말'
+  1 과거 |  455 →  455 | [-5.129, -5.986, -5.993, -5.533] | [-5.129, -5.986, -5.993, -5.533] |  0.00e+00 | '가' → '가'
+  2 과거 |  337 →  337 | [-3.321, -4.239, -4.528, -3.824] | [-3.321, -4.239, -4.528, -3.824] |  0.00e+00 | '가' → '가'
+  3 과거 |  500 →  500 | [-4.67, -4.574, -4.151, -4.75]   | [-4.67, -4.574, -4.151, -4.75]   |  0.00e+00 | '각' → '각'
+  4 바뀜 |  925 →  456 | [-3.99, -4.976, -4.433, -4.904]  | [-1.746, -2.664, -3.222, -3.461] |  5.97e+00 | '도' → '라마'
+  5 바뀜 |  306 →  139 | [-4.787, -5.509, -4.893, -5.276] | [-3.16, -4.572, -4.08, -4.402]   |  4.72e+00 | '.' → '�'
+
+  과거 위치 logits 전부 동일: True
+  바뀐 위치 logits 전부 동일: False
+  ```
+
+  - 과거 위치(0~3)는 logits가 소수점까지 같고 최대 차이가 정확히 0이다. mask된 미래 위치의 weight가 정확히 0이라, 과거 위치를 계산할 때 미래 값이 아예 곱해지지 않기 때문이다.
+  - 바뀐 위치(4~5)는 logits가 4.7~6.0 달라지고 예측 token도 바뀌었다. 비교가 변화를 제대로 잡아낸다는 대조군이다.
+  - attention 하나뿐 아니라 모델 전체에서도 미래 정보가 과거 예측으로 새지 않는다.
+
 - tiny-batch overfit: 초기 loss **5.718** -> 최종 loss **0.0030** (**200** step)
   - Smoke 모델, 무작위 batch `(2, 8)` 하나, AdamW lr 3e-3. 50 step에 이미 0.013까지 떨어졌다. 계산 graph가 끝까지 연결돼 있다는 확인이다.
 
