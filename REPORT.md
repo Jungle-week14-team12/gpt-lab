@@ -32,7 +32,7 @@ text
 설명:
 
 1. **text → token**
-   - `<pad>`, `<unk>`, `<bos>`, `<eos>`를 ID 0~3으로 쓰고 byte 0~255를 기본 token으로 둔다(byte 값 + 4 = ID 4~259). 학습 text를 byte 열로 바꾼 뒤, 가장 자주 붙어 나오는 pair를 새 token(ID 260부터)으로 합치는 일을 vocab_size가 될 때까지 반복해 사전을 만든다.
+   - `<pad>`, `<unk>`, `<bos>`, `<eos>`를 ID 0 ~ 3으로 쓰고 byte 0 ~ 255를 기본 token으로 둔다(byte 값 + 4 = ID 4~259). 학습 text를 byte 열로 바꾼 뒤, 가장 자주 붙어 나오는 pair를 새 token(ID 260부터)으로 합치는 일을 vocab_size가 될 때까지 반복해 사전을 만든다.
    - text를 넣으면 문장을 UTF-8 bytes로 바꾸고, 학습한 merge를 순서대로 적용해 BPE token ID로 만든다. byte에서 시작하므로 처음 보는 글자도 항상 표현할 수 있다.
 2. **Dataset**
    - token 열을 `max_length` 길이로 자르고, target은 input을 한 칸 민 것이다(`input[1:] == target[:-1]` 확인).
@@ -101,7 +101,7 @@ text
 - **LayerNorm.** batch가 아니라 **마지막 차원**(`dim=-1, keepdim=True`)을 정규화한다. 분산은 `unbiased=False`(n으로 나눔)를 써서 `nn.LayerNorm`과 수치를 맞췄다. 학습 가능한 scale(1로 시작)과 shift(0으로 시작)가 있어 parameter가 2C개다. 검증: 출력 평균 0, 표준편차 1, `nn.LayerNorm`과 일치.
 - **FeedForward.** `C → 4C → GELU → C`. 각 token을 독립적으로 변환한다. 검증: 위치 0만 바꾸면 FFN의 위치 1~3 출력은 같지만 MHA 출력은 달라진다.
 - **TransformerBlock (사전 층 정규화(Pre-LN) + shortcut).**
-    - 구조: `x = x + drop(att(norm1(x)))`, 그다음 `x = x + drop(ff(norm2(x)))`. LayerNorm은 attention·FFN **안쪽(앞)**에만 두고, shortcut 경로는 정규화하지 않는다.
+    - 구조: `x = x + drop(att(norm1(x)))`, 그다음 `x = x + drop(ff(norm2(x)))`. LayerNorm은 attention·FFN **안쪽(앞)** 에만 두고, shortcut 경로는 정규화하지 않는다.
     - shortcut이 하는 일: block이 입력을 통째로 바꾸지 않고 **수정분 f(x)만 더한다.** 그래서 앞 단계 정보(token, 위치)가 block을 지나도 유지된다. 미분하면 `1 + f'(x)`라서, f'이 작아도 gradient가 최소 1만큼 앞쪽으로 전달된다. block을 여러 개 쌓아도 앞쪽 층까지 학습 신호가 닿는 이유다.
     - 구현에서 판단한 점: shortcut은 **각 경로에 들어가기 직전의 x**로 따로 저장한다. attention 경로가 끝난 뒤 `shortcut = x`로 다시 저장하고 FFN 경로를 지난다. 처음 입력 하나만 저장해 두 번 더하면, FFN 경로가 attention 결과가 아닌 원래 입력에 더해져서 틀린다.
     - `drop_shortcut`(dropout)은 f(x) 쪽에만 적용하고 더한다.
@@ -214,7 +214,7 @@ text
   ```
 
   - 과거 위치(0~3)는 logits가 소수점까지 같고 최대 차이가 정확히 0이다. mask된 미래 위치의 weight가 정확히 0이라, 과거 위치를 계산할 때 미래 값이 아예 곱해지지 않기 때문이다.
-  - 바뀐 위치(4~5)는 logits가 4.7~6.0 달라지고 예측 token도 바뀌었다. 비교가 변화를 제대로 잡아낸다는 대조군이다.
+  - 바뀐 위치(4~5)는 logits가 4.7 ~ 6.0 달라지고 예측 token도 바뀌었다. 비교가 변화를 제대로 잡아낸다는 대조군이다.
   - attention 하나뿐 아니라 모델 전체에서도 미래 정보가 과거 예측으로 새지 않는다.
 
 - tiny-batch overfit: 초기 loss **5.718** -> 최종 loss **0.0030** (**200** step)
@@ -459,7 +459,7 @@ distinct-1:
 **한계**
 
 - 실험 1처럼 고르기용 데이터가 400개면 고른 온도가 흔들린다(Light 3 vs 평가용 최적 2, Basic 2 vs 1.25). 실험 2에서 고르기용을 800개로 늘리고 경사 하강법으로 찾은 온도(Light 2.52)도 후보 사이 값이라, 정확한 최적 온도는 2 ~ 3 사이라고만 말할 수 있다.
-- 확신 − 정확도는 전체 평균 하나라서, 확신이 높은 문장은 과신하고 낮은 문장은 확신이 부족하면 서로 상쇄되어 0처럼 보일 수 있다. 확률 구간별(0.5~0.6, 0.6~0.7 …)로 나눠 비교하면 더 자세히 볼 수 있다.
+- 확신 − 정확도는 전체 평균 하나라서, 확신이 높은 문장은 과신하고 낮은 문장은 확신이 부족하면 서로 상쇄되어 0처럼 보일 수 있다. 확률 구간별(0.5 ~ 0.6, 0.6 ~ 0.7 …)로 나눠 비교하면 더 자세히 볼 수 있다.
 - 테스트 세트는 49,997개 중 앞 5,000개만 썼다.
 
 ---
