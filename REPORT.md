@@ -27,7 +27,7 @@ text
 -> out_head 교체 -> 마지막 non-pad 위치 logits (B, 2)
 ```
 
-![mini GPT 전체 흐름](data/flow_overview.png)
+![mini GPT 전체 흐름](figures/flow_overview.png)
 
 설명:
 
@@ -251,17 +251,17 @@ text
   - 첫 실행에서는 encode가 37,715초로 찍혔는데, 실행 중 노트북을 덮어서 **절전 시간이 포함된 wall-clock 값**(`time.time()`)이었다. 절전을 끈 상태로 같은 셀을 다시 실행해 실제 encode 시간 678초를 얻었다.
   - 재실행한 Basic의 loss는 첫 실행과 모든 평가 지점에서 같았다(Step 0 8.156/8.162, 200 7.290/7.303, 400 7.220/7.235, 600 6.759/6.805). `set_seed(42)`로 같은 결과가 재현된다.
 - loss curve: 
-`data/loss_smoke.png`
+`figures/loss_smoke.png`
 
-  ![Smoke](data/loss_smoke.png) 
+  ![Smoke](figures/loss_smoke.png) 
 
-   `data/loss_light.png`
+   `figures/loss_light.png`
   
-  ![Light](data/loss_light.png) 
+  ![Light](figures/loss_light.png) 
   
-  `data/loss_basic.png`
+  `figures/loss_basic.png`
 
-  ![Basic](data/loss_basic.png)
+  ![Basic](figures/loss_basic.png)
 
   제공된 `plot_losses`로 그린 원본은 Light에서 위쪽 Tokens seen 축의 숫자가 겹쳐 읽을 수 없어서, 학습 로그의 평가 시점 값(tokens seen = (step+1) × batch × context)으로 같은 그래프를 다시 그리고 축 숫자를 k/M 단위로 줄였다. 원본은 `data/loss_*_orig.png`로 남겨 두었다.
 
@@ -344,7 +344,7 @@ text
 - `' 영화'`는 9개 조건 모두에서 **3등**이었다. T와 top-k는 후보의 순서를 바꾸지 않고 확률 사이의 간격만 바꾼다.
 - T=1.0, top-k 없음에서 1등 확률이 0.044, 분포의 perplexity가 456이다. Light 모델은 이 문맥에서 다음 token을 거의 확신하지 못한다.
 
-![temperature·top-k별 1등 token 확률](data/simhwa41_top1.png)
+![temperature·top-k별 1등 token 확률](figures/simhwa41_top1.png)
 
 **관찰 2 — 생성 결과** (seed 10회 평균, 괄호는 최소~최대)
 
@@ -366,9 +366,9 @@ distinct-1:
 | T=1.5 | 0.97 | 0.84 | 0.74 |
 | greedy | 0.33 | | |
 
-![temperature·top-k별 깨진 글자 수](data/simhwa41_bad.png)
+![temperature·top-k별 깨진 글자 수](figures/simhwa41_bad.png)
 
-![깨진 글자 수와 다양성(distinct-1)의 trade-off](data/simhwa41_tradeoff.png)
+![깨진 글자 수와 다양성(distinct-1)의 trade-off](figures/simhwa41_tradeoff.png)
 
 **가설 확인**
 
@@ -428,7 +428,7 @@ distinct-1:
 | Light | 62.50% | 0.6853 | **+8.6%p** | 2.0 (**0.6500**, 확신 − 정확도 −0.4%p) | 3.0 (0.6539) |
 | Basic | 63.00% | 0.6518 | +1.7%p | 1.25 (0.6478) | 2.0 (0.6520) |
 
-![실험 1: 온도별 확신 − 정확도와 크로스 엔트로피 손실](data/simhwa42_calibration.png)
+![실험 1: 온도별 확신 − 정확도와 크로스 엔트로피 손실](figures/simhwa42_calibration.png)
 
 **실험 2 결과** (검증 세트 800개로 온도를 고르고, 테스트 세트 5,000개로 평가)
 
@@ -438,7 +438,7 @@ distinct-1:
 | Light | 62.62% (±1.3%p) | 3.0 / 2.52 | **+8.4** → −4.3 → −2.9%p | 0.6681 → 0.6483 → **0.6445** |
 | Basic | 62.64% (±1.3%p) | 1.5 / 1.60 | +2.4 → −2.0 → −2.6%p | 0.6516 → 0.6477 → 0.6483 |
 
-![실험 2: 테스트 세트에서 온도를 정하는 방법별 확신 − 정확도와 크로스 엔트로피 손실](data/simhwa42_test.png)
+![실험 2: 테스트 세트에서 온도를 정하는 방법별 확신 − 정확도와 크로스 엔트로피 손실](figures/simhwa42_test.png)
 
 **관찰**
 
